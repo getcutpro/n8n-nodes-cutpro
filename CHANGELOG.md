@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4 (2026-12-16)
+
+- No changes to node behavior, options or output in this release. Existing workflows keep working as they are.
+
 ## 0.1.3 (2026-11-16)
 
 - Errors from the node now show the plain Cut.Pro error code as the message (for example `SAFETY_BLOCKED`) instead of a sentence, so you can match on it in error workflows.

@@ -27,17 +27,17 @@ The key spends credits: share the credential only with people who may generate.
 
 Gets the price, starts the generation with that price and, with **Wait for Completion** on (the default), waits until the file is ready.
 
-| Field | What it does |
-|---|---|
-| Kind | Image, Video or Voice. Filters the model list. |
-| Model | Loaded from the live catalog, with the lowest price per unit. |
-| Prompt | What to make, in any language. For a voice, the text it reads. |
-| Voice | For a voice: loaded from the chosen model. |
-| Seconds | For a video, such as 5 or 10. |
-| Resolution | Such as `480p`, `720p`, `1080p` or `2k`. Empty uses the default. |
-| Aspect Ratio | `16:9`, `9:16`, `1:1`, `4:5` and more. |
-| Image URLs | Public links: one image is the first frame of a video, two are the first and last frames, more are references (for example Nano Banana Pro with a product and a scene). |
-| Additional Fields | Mode, Seed, Sound (on or off), Webhook URL, Idempotency Key and Agreed Credits (a total from Quote; if the price changed, nothing is charged). |
+| Field             | What it does                                                                                                                                                            |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kind              | Image, Video or Voice. Filters the model list.                                                                                                                          |
+| Model             | Loaded from the live catalog, with the lowest price per unit.                                                                                                           |
+| Prompt            | What to make, in any language. For a voice, the text it reads.                                                                                                          |
+| Voice             | For a voice: loaded from the chosen model.                                                                                                                              |
+| Seconds           | For a video, such as 5 or 10.                                                                                                                                           |
+| Resolution        | Such as `480p`, `720p`, `1080p` or `2k`. Empty uses the default.                                                                                                        |
+| Aspect Ratio      | `16:9`, `9:16`, `1:1`, `4:5` and more.                                                                                                                                  |
+| Image URLs        | Public links: one image is the first frame of a video, two are the first and last frames, more are references (for example Nano Banana Pro with a product and a scene). |
+| Additional Fields | Mode, Seed, Sound (on or off), Webhook URL, Idempotency Key and Agreed Credits (a total from Quote; if the price changed, nothing is charged).                          |
 
 The output is the generation (`id`, `status`, `credits_charged`, `seed`, `output`, `outputs`) plus `url`, the link to the file, valid for 6 hours. Download it with an **HTTP Request** node (response format: File) to get binary data.
 

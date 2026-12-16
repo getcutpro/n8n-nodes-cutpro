@@ -1,11 +1,20 @@
-import type { IAuthenticateGeneric, Icon, ICredentialTestRequest, ICredentialType, INodeProperties } from 'n8n-workflow';
+import type {
+	IAuthenticateGeneric,
+	Icon,
+	ICredentialTestRequest,
+	ICredentialType,
+	INodeProperties,
+} from 'n8n-workflow';
 
 export class CutProApi implements ICredentialType {
 	name = 'cutProApi';
 
 	displayName = 'Cut.Pro API';
 
-	icon: Icon = { light: 'file:../nodes/CutPro/cutpro.svg', dark: 'file:../nodes/CutPro/cutpro.dark.svg' };
+	icon: Icon = {
+		light: 'file:../nodes/CutPro/cutpro.svg',
+		dark: 'file:../nodes/CutPro/cutpro.dark.svg',
+	};
 
 	documentationUrl = 'https://github.com/getcutpro/n8n-nodes-cutpro#credentials';
 

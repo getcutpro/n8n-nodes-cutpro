@@ -15,7 +15,11 @@ const MAX_SERVER_WAIT_SECONDS = 60;
 const HTTP_TIMEOUT_MS = (MAX_SERVER_WAIT_SECONDS + 30) * 1000;
 const GENERATION_KINDS = ['image', 'video', 'speech'];
 const ASPECT_RATIOS = ['21:9', '16:9', '3:2', '4:3', '5:4', '1:1', '4:5', '3:4', '2:3', '9:16'];
-const UNIT_NAMES: Record<string, string> = { image: 'image', second: 'second', '1k_characters': '1,000 characters' };
+const UNIT_NAMES: Record<string, string> = {
+	image: 'image',
+	second: 'second',
+	'1k_characters': '1,000 characters',
+};
 
 type Caller = IExecuteFunctions | ILoadOptionsFunctions;
 
@@ -42,7 +46,9 @@ async function cutProRequest(
 		throw new NodeApiError(this.getNode(), body, {
 			httpCode: String(response.statusCode),
 			message: code,
-			description: body.extra ? `Details: ${JSON.stringify(body.extra)}. Codes are explained at https://cut.pro/docs/en/errors` : 'Codes are explained at https://cut.pro/docs/en/errors',
+			description: body.extra
+				? `Details: ${JSON.stringify(body.extra)}. Codes are explained at https://cut.pro/docs/en/errors`
+				: 'Codes are explained at https://cut.pro/docs/en/errors',
 		});
 	}
 	return body;
@@ -50,14 +56,20 @@ async function cutProRequest(
 
 function lowestPrice(model: IDataObject): string {
 	const pricing = Array.isArray(model.pricing) ? model.pricing : [];
-	const lowest = pricing.reduce((best: IDataObject | undefined, row: IDataObject) => (!best || Number(row.credits) < Number(best.credits) ? row : best), undefined);
+	const lowest = pricing.reduce(
+		(best: IDataObject | undefined, row: IDataObject) =>
+			!best || Number(row.credits) < Number(best.credits) ? row : best,
+		undefined,
+	);
 	if (!lowest) return '';
 	return `From ${Math.ceil(Number(lowest.credits))} credits per ${UNIT_NAMES[String(lowest.unit)] ?? String(lowest.unit)}`;
 }
 
 function outputUrl(generation: IDataObject): string | null {
 	const output = generation.output;
-	return output && typeof output === 'object' && 'url' in output && typeof output.url === 'string' ? output.url : null;
+	return output && typeof output === 'object' && 'url' in output && typeof output.url === 'string'
+		? output.url
+		: null;
 }
 
 function generationRequest(this: IExecuteFunctions, itemIndex: number): IDataObject {
@@ -75,16 +87,22 @@ function generationRequest(this: IExecuteFunctions, itemIndex: number): IDataObj
 	}
 	if (text('additionalFields.mode')) request.mode = text('additionalFields.mode');
 	if (kind === 'video' && text('additionalFields.audio') === 'false') request.audio = false;
-	if (text('additionalFields.seed') !== '') request.seed = Number(this.getNodeParameter('additionalFields.seed', itemIndex));
+	if (text('additionalFields.seed') !== '')
+		request.seed = Number(this.getNodeParameter('additionalFields.seed', itemIndex));
 	return request;
 }
 
 async function generate(this: IExecuteFunctions, itemIndex: number): Promise<IDataObject> {
 	const request = generationRequest.call(this, itemIndex);
 	const agreed = this.getNodeParameter('additionalFields.credits', itemIndex, '');
-	const credits = agreed === '' ? (await cutProRequest.call(this, 'POST', '/generations/quote', { body: request })).credits : Number(agreed);
+	const credits =
+		agreed === ''
+			? (await cutProRequest.call(this, 'POST', '/generations/quote', { body: request })).credits
+			: Number(agreed);
 	const webhookUrl = String(this.getNodeParameter('additionalFields.webhookUrl', itemIndex, ''));
-	const idempotencyKey = String(this.getNodeParameter('additionalFields.idempotencyKey', itemIndex, ''));
+	const idempotencyKey = String(
+		this.getNodeParameter('additionalFields.idempotencyKey', itemIndex, ''),
+	);
 	const waitForCompletion = Boolean(this.getNodeParameter('waitForCompletion', itemIndex, true));
 
 	let generation = await cutProRequest.call(this, 'POST', '/generations', {
@@ -94,7 +112,8 @@ async function generate(this: IExecuteFunctions, itemIndex: number): Promise<IDa
 	});
 	if (!waitForCompletion) return generation;
 
-	const deadline = Date.now() + Number(this.getNodeParameter('timeoutMinutes', itemIndex, 10)) * 60_000;
+	const deadline =
+		Date.now() + Number(this.getNodeParameter('timeoutMinutes', itemIndex, 10)) * 60_000;
 	while (generation.status === 'processing') {
 		const seconds = Math.min(MAX_SERVER_WAIT_SECONDS, Math.floor((deadline - Date.now()) / 1000));
 		if (seconds <= 0) {
@@ -103,13 +122,23 @@ async function generate(this: IExecuteFunctions, itemIndex: number): Promise<IDa
 				description: `Generation ${String(generation.id)} is still processing and its credits stay charged. Read it later with Get, or raise Timeout (Minutes).`,
 			});
 		}
-		generation = await cutProRequest.call(this, 'GET', `/generations/${encodeURIComponent(String(generation.id))}`, { qs: { wait: seconds } });
+		generation = await cutProRequest.call(
+			this,
+			'GET',
+			`/generations/${encodeURIComponent(String(generation.id))}`,
+			{ qs: { wait: seconds } },
+		);
 	}
 	if (generation.status === 'failed') {
-		throw new NodeOperationError(this.getNode(), String(generation.error_code ?? 'GENERATION_FAILED'), {
-			itemIndex,
-			description: 'The credits were given back. SAFETY_BLOCKED, COPYRIGHT_BLOCKED and REAL_FACES_BLOCKED mean the model refused the content: change the prompt or the model. TIMEOUT and MEDIA_FAILED are worth another try.',
-		});
+		throw new NodeOperationError(
+			this.getNode(),
+			String(generation.error_code ?? 'GENERATION_FAILED'),
+			{
+				itemIndex,
+				description:
+					'The credits were given back. SAFETY_BLOCKED, COPYRIGHT_BLOCKED and REAL_FACES_BLOCKED mean the model refused the content: change the prompt or the model. TIMEOUT and MEDIA_FAILED are worth another try.',
+			},
+		);
 	}
 	return { ...generation, url: outputUrl(generation) };
 }
@@ -124,7 +153,8 @@ export class CutPro implements INodeType {
 		group: ['transform'],
 		version: [1],
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
-		description: 'Generate videos, images and voices with Seedance, Wan, Kling, Veo, Nano Banana, Seedream, GPT Image and Gemini TTS',
+		description:
+			'Generate videos, images and voices with Seedance, Wan, Kling, Veo, Nano Banana, Seedream, GPT Image and Gemini TTS',
 		defaults: { name: 'Cut.Pro' },
 		inputs: [NodeConnectionTypes.Main],
 		outputs: [NodeConnectionTypes.Main],
@@ -149,9 +179,24 @@ export class CutPro implements INodeType {
 				noDataExpression: true,
 				displayOptions: { show: { resource: ['generation'] } },
 				options: [
-					{ name: 'Generate', value: 'generate', action: 'Generate media', description: 'Get the price, generate and optionally wait for the file' },
-					{ name: 'Get', value: 'get', action: 'Get a generation', description: 'Read the status and the file link of a generation' },
-					{ name: 'Quote', value: 'quote', action: 'Get the price of a generation', description: 'Exact price in credits, without generating anything' },
+					{
+						name: 'Generate',
+						value: 'generate',
+						action: 'Generate media',
+						description: 'Get the price, generate and optionally wait for the file',
+					},
+					{
+						name: 'Get',
+						value: 'get',
+						action: 'Get a generation',
+						description: 'Read the status and the file link of a generation',
+					},
+					{
+						name: 'Quote',
+						value: 'quote',
+						action: 'Get the price of a generation',
+						description: 'Exact price in credits, without generating anything',
+					},
 				],
 				default: 'generate',
 			},
@@ -161,7 +206,14 @@ export class CutPro implements INodeType {
 				type: 'options',
 				noDataExpression: true,
 				displayOptions: { show: { resource: ['model'] } },
-				options: [{ name: 'Get Many', value: 'getAll', action: 'Get many models', description: 'List the models with their options and prices' }],
+				options: [
+					{
+						name: 'Get Many',
+						value: 'getAll',
+						action: 'Get many models',
+						description: 'List the models with their options and prices',
+					},
+				],
 				default: 'getAll',
 			},
 			{
@@ -184,7 +236,8 @@ export class CutPro implements INodeType {
 				displayOptions: generationFields,
 				typeOptions: { loadOptionsMethod: 'getModels', loadOptionsDependsOn: ['kind'] },
 				default: '',
-				description: 'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
+				description:
+					'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
 			},
 			{
 				displayName: 'Prompt',
@@ -204,7 +257,8 @@ export class CutPro implements INodeType {
 				displayOptions: { show: { ...generationFields.show, kind: ['speech'] } },
 				typeOptions: { loadOptionsMethod: 'getVoices', loadOptionsDependsOn: ['model'] },
 				default: '',
-				description: 'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
+				description:
+					'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
 			},
 			{
 				displayName: 'Seconds',
@@ -222,14 +276,18 @@ export class CutPro implements INodeType {
 				displayOptions: { show: { ...generationFields.show, kind: ['image', 'video'] } },
 				default: '',
 				placeholder: '720p',
-				description: 'One of the model resolutions, such as 480p, 720p, 1080p or 2k. Empty uses the default.',
+				description:
+					'One of the model resolutions, such as 480p, 720p, 1080p or 2k. Empty uses the default.',
 			},
 			{
 				displayName: 'Aspect Ratio',
 				name: 'aspectRatio',
 				type: 'options',
 				displayOptions: { show: { ...generationFields.show, kind: ['image', 'video'] } },
-				options: [{ name: 'Default (9:16 or the One in the Prompt)', value: '' }, ...ASPECT_RATIOS.map((ratio) => ({ name: ratio, value: ratio }))],
+				options: [
+					{ name: 'Default (9:16 or the One in the Prompt)', value: '' },
+					...ASPECT_RATIOS.map((ratio) => ({ name: ratio, value: ratio })),
+				],
 				default: '',
 			},
 			{
@@ -240,7 +298,8 @@ export class CutPro implements INodeType {
 				displayOptions: { show: { ...generationFields.show, kind: ['image', 'video'] } },
 				default: [],
 				placeholder: 'https://example.com/product.jpg',
-				description: 'Public image links: one is the first frame of a video, two are the first and last frames, more are references',
+				description:
+					'Public image links: one is the first frame of a video, two are the first and last frames, more are references',
 			},
 			{
 				displayName: 'Wait for Completion',
@@ -248,13 +307,16 @@ export class CutPro implements INodeType {
 				type: 'boolean',
 				displayOptions: { show: { resource: ['generation'], operation: ['generate'] } },
 				default: true,
-				description: 'Whether to wait until the file is ready and return its link. Otherwise the node returns right away and the generation keeps running.',
+				description:
+					'Whether to wait until the file is ready and return its link. Otherwise the node returns right away and the generation keeps running.',
 			},
 			{
 				displayName: 'Timeout (Minutes)',
 				name: 'timeoutMinutes',
 				type: 'number',
-				displayOptions: { show: { resource: ['generation'], operation: ['generate'], waitForCompletion: [true] } },
+				displayOptions: {
+					show: { resource: ['generation'], operation: ['generate'], waitForCompletion: [true] },
+				},
 				typeOptions: { minValue: 1, maxValue: 60 },
 				default: 10,
 			},
@@ -271,7 +333,8 @@ export class CutPro implements INodeType {
 						name: 'credits',
 						type: 'number',
 						default: '',
-						description: 'Total from a previous Quote. Empty quotes first and agrees to that total. If the price changed, nothing is charged and the node fails with PRICE_CHANGED.',
+						description:
+							'Total from a previous Quote. Empty quotes first and agrees to that total. If the price changed, nothing is charged and the node fails with PRICE_CHANGED.',
 						displayOptions: { show: { '/operation': ['generate'] } },
 					},
 					{
@@ -279,7 +342,8 @@ export class CutPro implements INodeType {
 						name: 'idempotencyKey',
 						type: 'string',
 						default: '',
-						description: 'Any unique string. Repeating the same request with the same key within 24 hours never charges twice.',
+						description:
+							'Any unique string. Repeating the same request with the same key within 24 hours never charges twice.',
 						displayOptions: { show: { '/operation': ['generate'] } },
 					},
 					{
@@ -311,7 +375,8 @@ export class CutPro implements INodeType {
 							{ name: 'Without Sound', value: 'false' },
 						],
 						default: 'true',
-						description: 'Whether the video has sound. Without sound usually costs less, on models that allow it.',
+						description:
+							'Whether the video has sound. Without sound usually costs less, on models that allow it.',
 					},
 					{
 						displayName: 'Webhook URL',
@@ -337,7 +402,8 @@ export class CutPro implements INodeType {
 				type: 'boolean',
 				displayOptions: { show: { resource: ['generation'], operation: ['get'] } },
 				default: false,
-				description: 'Whether to hold the answer up to 60 seconds while the generation is still processing',
+				description:
+					'Whether to hold the answer up to 60 seconds while the generation is still processing',
 			},
 			{
 				displayName: 'Kind',
@@ -370,9 +436,15 @@ export class CutPro implements INodeType {
 		loadOptions: {
 			async getModels(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
 				const kind = String(this.getCurrentNodeParameter('kind') ?? 'video');
-				const { models } = await cutProRequest.call(this, 'GET', '/models', { qs: { endpoint: 'generations', kind: GENERATION_KINDS.includes(kind) ? kind : 'video' } });
+				const { models } = await cutProRequest.call(this, 'GET', '/models', {
+					qs: { endpoint: 'generations', kind: GENERATION_KINDS.includes(kind) ? kind : 'video' },
+				});
 				const list: IDataObject[] = Array.isArray(models) ? models : [];
-				return list.map((model) => ({ name: String(model.name), value: String(model.id), description: lowestPrice(model) }));
+				return list.map((model) => ({
+					name: String(model.name),
+					value: String(model.id),
+					description: lowestPrice(model),
+				}));
 			},
 			async getVoices(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
 				const model = String(this.getCurrentNodeParameter('model') ?? '');
@@ -398,20 +470,37 @@ export class CutPro implements INodeType {
 				const operation = this.getNodeParameter('operation', itemIndex);
 				if (resource === 'model') {
 					const kind = String(this.getNodeParameter('modelKind', itemIndex, ''));
-					const path = this.getNodeParameter('featuredOnly', itemIndex, false) ? '/models/featured' : '/models';
-					const { models } = await cutProRequest.call(this, 'GET', path, { qs: { endpoint: 'generations', ...(kind ? { kind } : {}) } });
+					const path = this.getNodeParameter('featuredOnly', itemIndex, false)
+						? '/models/featured'
+						: '/models';
+					const { models } = await cutProRequest.call(this, 'GET', path, {
+						qs: { endpoint: 'generations', ...(kind ? { kind } : {}) },
+					});
 					const list: IDataObject[] = Array.isArray(models) ? models : [];
 					for (const model of list) results.push({ json: model, pairedItem: { item: itemIndex } });
 				} else if (operation === 'quote') {
-					const quote = await cutProRequest.call(this, 'POST', '/generations/quote', { body: generationRequest.call(this, itemIndex) });
+					const quote = await cutProRequest.call(this, 'POST', '/generations/quote', {
+						body: generationRequest.call(this, itemIndex),
+					});
 					results.push({ json: quote, pairedItem: { item: itemIndex } });
 				} else if (operation === 'get') {
 					const id = String(this.getNodeParameter('generationId', itemIndex));
 					const wait = this.getNodeParameter('waitForGeneration', itemIndex, false);
-					const generation = await cutProRequest.call(this, 'GET', `/generations/${encodeURIComponent(id)}`, { qs: wait ? { wait: MAX_SERVER_WAIT_SECONDS } : {} });
-					results.push({ json: { ...generation, url: outputUrl(generation) }, pairedItem: { item: itemIndex } });
+					const generation = await cutProRequest.call(
+						this,
+						'GET',
+						`/generations/${encodeURIComponent(id)}`,
+						{ qs: wait ? { wait: MAX_SERVER_WAIT_SECONDS } : {} },
+					);
+					results.push({
+						json: { ...generation, url: outputUrl(generation) },
+						pairedItem: { item: itemIndex },
+					});
 				} else {
-					results.push({ json: await generate.call(this, itemIndex), pairedItem: { item: itemIndex } });
+					results.push({
+						json: await generate.call(this, itemIndex),
+						pairedItem: { item: itemIndex },
+					});
 				}
 			} catch (error) {
 				if (this.continueOnFail()) {
