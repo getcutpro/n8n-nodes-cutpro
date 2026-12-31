@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 (2026-12-31)
+
+- Added operations for most of the Cut.Pro API, over 200 routes in all, so you can clip videos and lives, publish to social networks, transcribe, edit, render and manage workspaces and credits from n8n.
+- Added file uploads from an input binary field.
+- List operations now return one item per result, and you can turn off **One Item per Result** to get the full response, including the page count.
+
 ## 0.1.4 (2026-12-16)
 
 - No changes to node behavior, options or output in this release. Existing workflows keep working as they are.

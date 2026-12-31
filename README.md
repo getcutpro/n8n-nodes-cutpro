@@ -53,6 +53,23 @@ The exact price in credits of the same fields, without generating anything. Use 
 
 Reads a generation by id. **Wait for Completion** holds the answer up to 60 seconds while it is still processing.
 
+### Everything else in the API
+
+Each area of Cut.Pro is a resource, and each route of the [API reference](https://cut.pro/docs/reference) is an operation in it, over 200 in all:
+
+| Resource                          | What it does                                                                        |
+| --------------------------------- | ----------------------------------------------------------------------------------- |
+| Video, Submission, Clip           | Upload or read a video, clip it, and list, rename, caption, render or delete clips  |
+| Monitoring                        | Watch channels and lives, and get their clips                                       |
+| Post, Connection                  | Publish or schedule on every network, and connect accounts                          |
+| Render, Edit, Template, Strategy  | Export, edit and restyle                                                            |
+| Analytics, Transcription, Persona | Numbers of posts and accounts, transcripts, and characters that stay the same       |
+| Webhook, Workspace, Balance, Text | Call your workflow when something ends, manage workspaces and credits, and use chat |
+
+Required fields show up on their own and the others are under **Options**. A list comes out as one item per result; turn **One Item per Result** off to get the page count too. For an upload, **Input Binary Field** names the field with the file.
+
+To start a workflow when clips or a post are ready, point a **Webhook** node's address at **Webhook: Create Webhook** instead of polling.
+
 ### Model: Get Many
 
 Lists the models with their modes, resolutions, seconds, voices and prices, one item per model. Filter by kind, or only the featured ones.
@@ -67,7 +84,7 @@ API errors carry a stable code, such as `INSUFFICIENT_CREDITS`, `PRICE_CHANGED`,
 
 ## Compatibility
 
-Built with `@n8n/node-cli` 0.55 against `n8n-workflow` 2.x. No runtime dependencies.
+Built with `@n8n/node-cli` 0.56 against `n8n-workflow` 2.x. No runtime dependencies.
 
 ## Resources
 

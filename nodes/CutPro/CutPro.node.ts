@@ -4,11 +4,13 @@ import type {
 	IHttpRequestMethods,
 	ILoadOptionsFunctions,
 	INodeExecutionData,
+	INodeProperties,
 	INodePropertyOptions,
 	INodeType,
 	INodeTypeDescription,
 } from 'n8n-workflow';
 import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
+import { ROUTES, type Field, type Route } from './routes';
 
 const BASE_URL = 'https://api.cut.pro/api/v1';
 const MAX_SERVER_WAIT_SECONDS = 60;
@@ -27,31 +29,45 @@ async function cutProRequest(
 	this: Caller,
 	method: IHttpRequestMethods,
 	path: string,
-	options: { body?: IDataObject; qs?: IDataObject; headers?: IDataObject } = {},
+	options: { body?: IDataObject | Buffer; qs?: IDataObject; headers?: IDataObject } = {},
 ): Promise<IDataObject> {
 	const response = await this.helpers.httpRequestWithAuthentication.call(this, 'cutProApi', {
 		method,
 		url: `${BASE_URL}${path}`,
 		body: options.body,
 		qs: options.qs,
+		arrayFormat: 'repeat',
 		headers: options.headers,
-		json: true,
+		json: !Buffer.isBuffer(options.body),
 		timeout: HTTP_TIMEOUT_MS,
 		returnFullResponse: true,
 		ignoreHttpStatusErrors: true,
 	});
-	const body = response.body ?? {};
+	const body = parsed(response.body);
 	if (response.statusCode >= 400) {
 		const code = typeof body.code === 'string' ? body.code : 'UNEXPECTED_RESPONSE';
-		throw new NodeApiError(this.getNode(), body, {
-			httpCode: String(response.statusCode),
-			message: code,
-			description: body.extra
-				? `Details: ${JSON.stringify(body.extra)}. Codes are explained at https://cut.pro/docs/en/errors`
-				: 'Codes are explained at https://cut.pro/docs/en/errors',
-		});
+		throw new NodeApiError(
+			this.getNode(),
+			{ code },
+			{
+				httpCode: String(response.statusCode),
+				message: code,
+				description: body.extra
+					? `Details: ${JSON.stringify(body.extra)}. Codes are explained at https://cut.pro/docs/en/errors`
+					: 'Codes are explained at https://cut.pro/docs/en/errors',
+			},
+		);
 	}
 	return body;
+}
+
+function parsed(body: unknown): IDataObject {
+	if (typeof body !== 'string') return body && typeof body === 'object' ? { ...body } : {};
+	try {
+		return JSON.parse(body);
+	} catch {
+		return body ? { text: body } : {};
+	}
 }
 
 function lowestPrice(model: IDataObject): string {
@@ -143,6 +159,245 @@ async function generate(this: IExecuteFunctions, itemIndex: number): Promise<IDa
 	return { ...generation, url: outputUrl(generation) };
 }
 
+// These have friendlier forms of their own below.
+const OWN_FORM = new Set([
+	'createGeneration',
+	'getGeneration',
+	'quoteGeneration',
+	'listModels',
+	'listFeaturedModels',
+]);
+const FORM_ROUTES = ROUTES.filter((route) => !OWN_FORM.has(route.id));
+const TAGS = [...new Set(FORM_ROUTES.map((route) => route.tag))];
+const nameOf = (tag: string) =>
+	tag === 'Analytics' ? tag : tag.replace(/ies$/, 'y').replace(/s$/, '');
+const resourceOf = (tag: string) => nameOf(tag).toLowerCase();
+const RESOURCE_OPTIONS: INodePropertyOptions[] = [...TAGS, 'Models']
+	.map((tag) => ({ name: nameOf(tag), value: resourceOf(tag) }))
+	.sort((one, other) => one.name.localeCompare(other.name));
+
+const titleCase = (name: string) =>
+	name
+		.replace(/[A-Z]/g, (letter) => ` ${letter}`)
+		.split(/[_ ]+/)
+		.map((word) => {
+			const plain = word.toLowerCase();
+			if (plain === 'id' || plain === 'url') return plain.toUpperCase();
+			if (plain === 'ids' || plain === 'urls') return `${plain.slice(0, -1).toUpperCase()}s`;
+			return plain.charAt(0).toUpperCase() + plain.slice(1);
+		})
+		.join(' ');
+
+const operationOptions = (tag: string): INodePropertyOptions[] =>
+	FORM_ROUTES.filter((route) => route.tag === tag)
+		.map((route) => ({
+			name: titleCase(route.id),
+			value: route.id,
+			action: route.title,
+			description: route.description,
+		}))
+		.sort((one, other) => one.name.localeCompare(other.name));
+
+const GENERATION_OPERATIONS: INodePropertyOptions[] = [
+	{
+		name: 'Generate',
+		value: 'generate',
+		action: 'Generate media',
+		description: 'Get the price, generate and optionally wait for the file',
+	},
+	{
+		name: 'Get',
+		value: 'get',
+		action: 'Get a generation',
+		description: 'Read the status and the file link of a generation',
+	},
+	{
+		name: 'Quote',
+		value: 'quote',
+		action: 'Get the price of a generation',
+		description: 'Exact price in credits, without generating anything',
+	},
+	...operationOptions('Generations'),
+].sort((one, other) => one.name.localeCompare(other.name));
+
+function propertyOf(field: Field): INodeProperties {
+	const base = {
+		displayName: titleCase(field.name),
+		name: field.name,
+		description: field.description,
+		...(field.required ? { required: true } : {}),
+	};
+	if (field.values) {
+		const options = field.values.map((value) => ({ name: String(value), value }));
+		return field.list
+			? { ...base, type: 'multiOptions', options, default: [] }
+			: { ...base, type: 'options', options, default: field.values[0] };
+	}
+	if (field.kind === 'file') {
+		return {
+			...base,
+			displayName: 'Input Binary Field',
+			type: 'string',
+			default: 'data',
+			hint: 'The name of the input field with the file',
+		};
+	}
+	if (field.list) {
+		return { ...base, type: 'string', typeOptions: { multipleValues: true }, default: [] };
+	}
+	if (field.kind === 'boolean') return { ...base, type: 'boolean', default: false };
+	if (field.kind === 'number') return { ...base, type: 'number', default: 0 };
+	if (field.kind === 'json')
+		return { ...base, type: 'json', default: field.required ? (field.example ?? '') : '' };
+	return { ...base, type: 'string', default: '' };
+}
+
+function routeProperties(route: Route): INodeProperties[] {
+	const displayOptions = { show: { resource: [resourceOf(route.tag)], operation: [route.id] } };
+	const optional = route.fields.filter((field) => !field.required);
+	const properties = [...route.inPath, ...route.fields.filter((field) => field.required)].map(
+		(field) => ({ ...propertyOf(field), displayOptions }),
+	);
+	if (optional.length > 0) {
+		properties.push({
+			displayName: 'Options',
+			name: 'options',
+			type: 'collection',
+			placeholder: 'Add Option',
+			default: {},
+			displayOptions,
+			options: optional
+				.map(propertyOf)
+				.sort((one, other) => one.displayName.localeCompare(other.displayName)),
+		});
+	}
+	if (route.open) {
+		properties.push({
+			displayName: 'Other Fields',
+			name: 'otherFields',
+			type: 'json',
+			default: '{}',
+			description: 'Any other field of the request, sent as written',
+			displayOptions,
+		});
+	}
+	if (route.items) {
+		properties.push({
+			displayName: 'One Item per Result',
+			name: 'split',
+			type: 'boolean',
+			default: true,
+			description:
+				'Whether each result becomes an item. Turn it off to get the whole answer, with its page count.',
+			displayOptions,
+		});
+	}
+	return properties;
+}
+
+function valueOf(field: Field, raw: unknown): unknown {
+	if (Array.isArray(raw)) return field.kind === 'number' ? raw.map(Number) : raw;
+	// A list written as an expression may come as text.
+	if (field.list && typeof raw === 'string') {
+		return raw.split(',').map((item) => (field.kind === 'number' ? Number(item) : item.trim()));
+	}
+	if (field.kind === 'json' && typeof raw === 'string' && /^\s*[[{]/.test(raw))
+		return JSON.parse(raw);
+	return raw;
+}
+
+async function multipart(
+	this: IExecuteFunctions,
+	itemIndex: number,
+	route: Route,
+	fields: IDataObject,
+) {
+	const boundary = `cutpro${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+	const parts: Buffer[] = [];
+	for (const field of route.fields) {
+		const value = fields[field.name];
+		if (value === undefined) continue;
+		const head = `--${boundary}\r\nContent-Disposition: form-data; name="${field.name}"`;
+		if (field.kind !== 'file') {
+			parts.push(Buffer.from(`${head}\r\n\r\n${String(value)}\r\n`));
+			continue;
+		}
+		const file = this.helpers.assertBinaryData(itemIndex, String(value));
+		const name = (file.fileName ?? 'upload').replace(/["\r\n]/g, '');
+		parts.push(
+			Buffer.from(`${head}; filename="${name}"\r\nContent-Type: ${file.mimeType}\r\n\r\n`),
+			await this.helpers.getBinaryDataBuffer(itemIndex, String(value)),
+			Buffer.from('\r\n'),
+		);
+	}
+	return {
+		body: Buffer.concat([...parts, Buffer.from(`--${boundary}--\r\n`)]),
+		headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` },
+	};
+}
+
+async function runRoute(
+	this: IExecuteFunctions,
+	itemIndex: number,
+	route: Route,
+): Promise<IDataObject[]> {
+	const path = route.inPath.reduce((filled, field) => {
+		const value = String(this.getNodeParameter(field.name, itemIndex)).trim();
+		// A dot segment would resolve to another route.
+		if (/^\.{0,2}$/.test(value))
+			throw new NodeOperationError(this.getNode(), `${titleCase(field.name)} is empty`, {
+				itemIndex,
+			});
+		return filled.replace(`{${field.name}}`, encodeURIComponent(value));
+	}, route.path);
+
+	const options = this.getNodeParameter('options', itemIndex, {});
+	const chosen: IDataObject = options && typeof options === 'object' ? { ...options } : {};
+	const fields: IDataObject = route.open
+		? { ...parsed(this.getNodeParameter('otherFields', itemIndex, {})) }
+		: {};
+	for (const field of route.fields) {
+		const raw = field.required ? this.getNodeParameter(field.name, itemIndex) : chosen[field.name];
+		if (raw === undefined || (raw === '' && !field.required)) continue;
+		Object.assign(fields, { [field.name]: valueOf(field, raw) });
+	}
+
+	const { idempotency_key: key, ...sent } = fields;
+	const headers: IDataObject = key ? { 'Idempotency-Key': key } : {};
+	const reads = route.method === 'GET' || route.method === 'DELETE';
+	const inQuery = (name: string) => reads || route.inQuery?.includes(name) === true;
+	const entries = Object.entries(sent);
+	const qs = Object.fromEntries(entries.filter(([name]) => inQuery(name)));
+	const body = Object.fromEntries(entries.filter(([name]) => !inQuery(name)));
+	const files = route.fields.some((field) => field.kind === 'file' && body[field.name]);
+	const form = files ? await multipart.call(this, itemIndex, route, body) : { body, headers: {} };
+	const answer = await cutProRequest.call(this, route.method, path, {
+		qs,
+		headers: { ...headers, ...form.headers },
+		...(reads ? {} : { body: form.body }),
+	});
+	const list = route.items ? answer[route.items] : undefined;
+	if (Array.isArray(list) && this.getNodeParameter('split', itemIndex, true)) {
+		return list.map((item) => (item && typeof item === 'object' ? { ...item } : { value: item }));
+	}
+	return [Object.keys(answer).length > 0 ? answer : { success: true }];
+}
+
+function operationProperty(tag: string): INodeProperties {
+	const options = operationOptions(tag);
+	const [first] = options.filter((option) => /^(list|get)/.test(String(option.value)));
+	const operation: INodeProperties = {
+		displayName: 'Operation',
+		name: 'operation',
+		type: 'options',
+		noDataExpression: true,
+		options,
+		default: '',
+		displayOptions: { show: { resource: [resourceOf(tag)] } },
+	};
+	return { ...operation, default: (first ?? options[0]).value };
+}
+
 const generationFields = { show: { resource: ['generation'], operation: ['generate', 'quote'] } };
 
 export class CutPro implements INodeType {
@@ -154,7 +409,7 @@ export class CutPro implements INodeType {
 		version: [1],
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
 		description:
-			'Generate videos, images and voices with Seedance, Wan, Kling, Veo, Nano Banana, Seedream, GPT Image and Gemini TTS',
+			'Clip long videos and lives, publish to social networks, transcribe, and generate videos, images and voices with Seedance, Wan, Kling, Veo, Nano Banana and Gemini TTS',
 		defaults: { name: 'Cut.Pro' },
 		inputs: [NodeConnectionTypes.Main],
 		outputs: [NodeConnectionTypes.Main],
@@ -166,10 +421,7 @@ export class CutPro implements INodeType {
 				name: 'resource',
 				type: 'options',
 				noDataExpression: true,
-				options: [
-					{ name: 'Generation', value: 'generation' },
-					{ name: 'Model', value: 'model' },
-				],
+				options: RESOURCE_OPTIONS,
 				default: 'generation',
 			},
 			{
@@ -178,26 +430,7 @@ export class CutPro implements INodeType {
 				type: 'options',
 				noDataExpression: true,
 				displayOptions: { show: { resource: ['generation'] } },
-				options: [
-					{
-						name: 'Generate',
-						value: 'generate',
-						action: 'Generate media',
-						description: 'Get the price, generate and optionally wait for the file',
-					},
-					{
-						name: 'Get',
-						value: 'get',
-						action: 'Get a generation',
-						description: 'Read the status and the file link of a generation',
-					},
-					{
-						name: 'Quote',
-						value: 'quote',
-						action: 'Get the price of a generation',
-						description: 'Exact price in credits, without generating anything',
-					},
-				],
+				options: GENERATION_OPERATIONS,
 				default: 'generate',
 			},
 			{
@@ -429,6 +662,8 @@ export class CutPro implements INodeType {
 				default: false,
 				description: 'Whether to list only the strongest models of each kind',
 			},
+			...TAGS.filter((tag) => tag !== 'Generations').map(operationProperty),
+			...FORM_ROUTES.flatMap(routeProperties),
 		],
 	};
 
@@ -468,7 +703,12 @@ export class CutPro implements INodeType {
 			try {
 				const resource = this.getNodeParameter('resource', itemIndex);
 				const operation = this.getNodeParameter('operation', itemIndex);
-				if (resource === 'model') {
+				const route = FORM_ROUTES.find((candidate) => candidate.id === operation);
+				if (route) {
+					for (const json of await runRoute.call(this, itemIndex, route)) {
+						results.push({ json, pairedItem: { item: itemIndex } });
+					}
+				} else if (resource === 'model') {
 					const kind = String(this.getNodeParameter('modelKind', itemIndex, ''));
 					const path = this.getNodeParameter('featuredOnly', itemIndex, false)
 						? '/models/featured'
